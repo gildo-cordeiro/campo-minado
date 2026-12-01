@@ -1,7 +1,7 @@
 """Terminal interface: `python -m minesweeper`.
 
 One class holds the screen, the turns and the score, and the screen is
-cleared and redrawn every turn:
+updated in place every turn:
 
     ┌────────────── title (mode) / level ──────────────┐
     ├── board ──────────────┐ ┌── move/reasoning log ──┤
@@ -31,6 +31,8 @@ from dataclasses import dataclass
 
 from rich.align import Align
 from rich.console import Console, Group, RenderableType
+from rich.control import Control
+from rich.live import Live
 from rich.panel import Panel
 from rich.prompt import Confirm as RichConfirm
 from rich.prompt import InvalidResponse, Prompt
@@ -64,8 +66,9 @@ else:
     readline.set_auto_history(False)
 
 TITLE_STYLE = "bold cyan"
-LOG_LINES = 25
+LOG_MIN_LINES = 5  # the log is never shorter than this, even in a small terminal
 DEFAULT_DELAY = 0.4
+ERASE_BELOW_CURSOR = "\x1b[0J"  # ANSI: erase from the cursor to the end of the screen
 
 MOVE_PROMPT = f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), !C4 bandeira, ? ajuda, q sair: "
 _ANSI_CODE = re.compile(r"(\x1b\[[0-9;]*m)")
@@ -194,7 +197,7 @@ def ask_settings(
 
 
 class MinesweeperCLI:
-    """Full-screen terminal interface, redrawn every turn."""
+    """Full-screen terminal interface, updated in place every turn."""
 
     def __init__(
         self,
@@ -210,6 +213,7 @@ class MinesweeperCLI:
         self.next_seed = seed
         self.wins = 0
         self.losses = 0
+        self.live: Live | None = None  # set while an agent game is on screen
         self.configure(settings)
 
     def configure(self, settings: Settings) -> None:
@@ -246,36 +250,108 @@ class MinesweeperCLI:
             subtitle=status_line(observation).plain,
         )
 
-    def render_log(self) -> Panel:
+    def render_log(self, width: int, visible_lines: int) -> Panel:
+        """The end of the log, `visible_lines` tall, with a scroll bar when it does not fit.
+
+        width is the width of the whole panel. Long entries wrap, so the log
+        is first split into screen lines and only the last ones are shown.
+        The bar on the right is only a position indicator: the thumb (┃)
+        shows which part of the whole log is on screen.
+        """
         title = "Log de Jogadas" if self.agent is None else "Log de Raciocínio do Agente"
-        text = "\n".join(self.log[-LOG_LINES:]) or "[dim]Aguardando a primeira jogada...[/dim]"
-        return Panel(Text.from_markup(text), title=title)
+        text_width = max(width - 4 - 2, 10)  # borders and padding, then the bar and a gap
+        entries = self.log or ["[dim]Aguardando a primeira jogada...[/dim]"]
+        lines: list[Text] = []
+        for entry in entries:
+            lines.extend(Text.from_markup(entry).wrap(self.console, text_width))
+
+        total = len(lines)
+        start = max(total - visible_lines, 0)
+        shown = lines[start:]
+        shown += [Text("")] * (visible_lines - len(shown))  # keep the panel height fixed
+
+        subtitle = None
+        bar = Text("\n".join(" " for _ in shown))
+        if total > visible_lines:
+            thumb_size = max(1, round(visible_lines * visible_lines / total))
+            thumb_start = min(round(start * visible_lines / total), visible_lines - thumb_size)
+            bar = Text(
+                "\n".join(
+                    "┃" if thumb_start <= row < thumb_start + thumb_size else "│"
+                    for row in range(visible_lines)
+                ),
+                style="dim",
+            )
+            subtitle = f"linhas {start + 1}–{total} de {total}"
+
+        body = Table.grid(expand=True, padding=(0, 1, 0, 0))
+        body.add_column(ratio=1, no_wrap=True, overflow="crop")
+        body.add_column(width=1)
+        body.add_row(Text("\n").join(shown), bar)
+        return Panel(body, title=title, subtitle=subtitle)
 
     def render_legend(self) -> Panel:
         score = f"Placar ({self.player_label}) — vitórias {self.wins} × {self.losses} derrotas"
         return Panel(Text.from_markup(f"{LEGEND}\n{score}", justify="center"), title="Legenda")
 
-    def render_main(self) -> RenderableType:
-        """Board on the left and log on the right, or stacked if the terminal is narrow."""
-        board_panel, log_panel = self.render_board_panel(), self.render_log()
-        board_width = max(LABEL_WIDTH + CELL_WIDTH * self.config.cols + 4, BOARD_MIN_WIDTH)
-        if self.console.width < board_width + LOG_MIN_WIDTH:
-            return Group(board_panel, log_panel)
+    def _height(self, renderable: RenderableType) -> int:
+        """Number of terminal lines a renderable takes at the full width."""
+        return len(self.console.render_lines(renderable, self.console.options, pad=False))
 
+    def render_main(self, free_lines: int) -> RenderableType:
+        """Board on the left and log on the right, or stacked if the terminal is narrow.
+
+        free_lines is how many terminal lines are left for this part. The log
+        uses all of them (at least as tall as the board), so a taller terminal
+        shows more of the log.
+        """
+        board_panel = self.render_board_panel()
+        board_height = self._height(board_panel)
+        board_width = max(LABEL_WIDTH + CELL_WIDTH * self.config.cols + 4, BOARD_MIN_WIDTH)
+
+        if self.console.width < board_width + LOG_MIN_WIDTH:
+            log_lines = max(free_lines - board_height - 2, LOG_MIN_LINES)
+            return Group(board_panel, self.render_log(self.console.width, log_lines))
+
+        log_lines = max(free_lines - 2, board_height - 2, LOG_MIN_LINES)
+        log_width = self.console.width - board_width - 1  # minus the gap between the columns
         grid = Table.grid(expand=True, padding=(0, 1))
         grid.add_column(min_width=board_width)
         grid.add_column(ratio=1)
-        grid.add_row(board_panel, log_panel)
+        grid.add_row(board_panel, self.render_log(log_width, log_lines))
         return grid
 
-    def render(self) -> None:
-        self.console.clear()
-        self.console.print(header_panel(self.player_label, self.settings.level_label))
-        self.console.print(self.render_main())
-        self.console.print(self.render_legend())
+    def screen(self) -> RenderableType:
+        """Everything shown on the screen: header, board and log, legend and message."""
+        header = header_panel(self.player_label, self.settings.level_label)
+        legend = self.render_legend()
+        # One line for the message, one for the prompt and one spare, so the
+        # screen never touches the last terminal line (that would scroll it).
+        free_lines = self.console.height - self._height(header) - self._height(legend) - 3
+        parts: list[RenderableType] = [header, self.render_main(free_lines), legend]
         if self.message:
-            self.console.print(Align.center(Text.from_markup(self.message)))
-            self.message = ""
+            parts.append(Align.center(Text.from_markup(self.message)))
+        return Group(*parts)
+
+    def render(self) -> None:
+        """Update the screen in place, without clearing it first (no flicker).
+
+        In agent mode a rich Live owns the screen and only gets the new
+        content. In human mode the screen has to stay still while input()
+        waits, so the same idea is done by hand: move the cursor to the top,
+        draw over the previous screen and erase what is left below it (the
+        old prompt, errors or help).
+        """
+        if self.live is not None:
+            self.live.update(self.screen(), refresh=True)
+        elif self.console.is_terminal:
+            self.console.control(Control.home())
+            self.console.print(self.screen())
+            self.console.file.write(ERASE_BELOW_CURSOR)
+            self.console.file.flush()
+        else:
+            self.console.print(self.screen())
+        self.message = ""
 
     # --- Human turns ---
 
@@ -335,19 +411,26 @@ class MinesweeperCLI:
 
     def play_game(self) -> None:
         self.reset()
-        outcome: GameResult | None = None
+        # Cleared once per game, so the screen starts at the top of the terminal.
+        self.console.clear()
 
         if self.agent is None:
             while not self.game.is_over:
                 self.render()
                 self.human_turn()
-        else:
+            self.finish(None)
             self.render()
-            time.sleep(self.delay)
-            outcome = self.agent_game()
+            return
 
-        self.finish(outcome)
-        self.render()
+        with Live(self.screen(), console=self.console, auto_refresh=False) as live:
+            self.live = live
+            try:
+                time.sleep(self.delay)
+                outcome = self.agent_game()
+                self.finish(outcome)
+                self.render()
+            finally:
+                self.live = None
 
     def finish(self, outcome: GameResult | None) -> None:
         """Update the score and write the end-of-game message."""
