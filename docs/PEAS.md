@@ -27,16 +27,18 @@ O agente é **baseado em conhecimento com raciocínio probabilístico**:
 1. **Percepção**: lê o tabuleiro visível.
 2. **Base de conhecimento**: cada número aberto gera uma restrição
    "a soma das minas nas células vizinhas fechadas é igual a k".
-3. **Inferência lógica**: aplica regras e busca com restrições (CSP) para achar células certamente seguras ou certamente minas.
-4. **Inferência probabilística**: quando nada é certo, calcula P(mina | evidência) para cada célula fechada.
+3. **Inferência lógica**: aplica a regra local (forward chaining) e, quando ela não decide,
+   o DPLL por refutação sobre a base de conhecimento em CNF, para achar células certamente
+   seguras ou certamente minas.
+4. **Inferência probabilística**: quando nada é certo, calcula P(mina | evidência) para cada
+   célula fechada, contando os mundos possíveis compatíveis com os números (*backtracking*
+   nas células da fronteira).
 5. **Decisão**: abre a célula com menor P(mina), o que maximiza a utilidade esperada.
 
-## Agentes previstos (para comparação)
+## Agentes (para comparação)
 
 | Agente | Ideia | Conteúdo da disciplina |
 |---|---|---|
-| Aleatório | Abre uma célula fechada qualquer | Linha de base |
-| Lógico simples | Regras locais sobre cada número | Agentes lógicos |
-| CSP | *Backtracking* sobre as células da fronteira | Busca e satisfação de restrições |
-| Probabilístico | Conta configurações consistentes e calcula P(mina) | Incerteza, Teorema de Bayes |
-| Monte Carlo (opcional) | Estima P(mina) por amostragem | Inferência aproximada |
+| Aleatório (`random`, pendente) | Abre uma célula fechada qualquer | Linha de base |
+| Lógico (`logic`) | Regra local e DPLL por refutação; chuta ao acaso quando nada é provado | Agentes lógicos: base de conhecimento, forward chaining, DPLL |
+| Probabilístico (`prob`) | Conta os mundos possíveis compatíveis com os números e abre a menor P(mina) | Incerteza: probabilidade condicional, normalização, utilidade esperada |

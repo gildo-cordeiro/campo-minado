@@ -16,9 +16,9 @@ transforma os números revelados em restrições, deduz as células que são cer
 seguras ou certamente minas e, quando a lógica não basta, calcula a probabilidade de
 cada célula fechada conter uma mina, escolhendo a de menor risco.
 
-O projeto compara agentes de complexidade crescente (aleatório, lógico, CSP e
-probabilístico) e mede seu desempenho em diferentes dificuldades. Implementado em
-Python, com interface de linha de comando.
+O projeto compara agentes de complexidade crescente (aleatório, lógico e probabilístico)
+e mede seu desempenho em diferentes dificuldades. Implementado em Python, com interface
+de linha de comando.
 
 A modelagem PEAS e a arquitetura do agente estão em [`docs/PEAS.md`](docs/PEAS.md).
 
@@ -45,11 +45,15 @@ Ative o ambiente virtual antes de rodar (`source .venv/bin/activate`). A instala
 precisa ser feita uma vez; nas próximas sessões basta ativar o venv.
 
 ```bash
+# Escolher modo, agente e dificuldade pelo menu (digite o número da opção)
+python -m minesweeper
+
 # Jogar como humano (digite '?' no jogo para ver os comandos)
 python -m minesweeper --mode human --difficulty easy
 
 # Assistir um agente jogar (o nome vem do atributo `name` do agente)
-python -m minesweeper --mode agent --agent random --difficulty easy --seed 42
+python -m minesweeper --mode agent --agent logic --difficulty easy --seed 42
+python -m minesweeper --mode agent --agent prob --difficulty hard
 
 # Em desenvolvimento: mostrar as probabilidades do agente probabilístico
 python -m minesweeper --mode agent --agent prob --show-prob --seed 42
@@ -85,7 +89,13 @@ Ao fim de cada partida dá pra jogar de novo e trocar as configurações. No mod
 
 * `src/minesweeper/environment/`: tabuleiro, regras do jogo e percepções do agente.
 * `src/minesweeper/agents/`: implementações dos agentes.
-* `src/minesweeper/inference/`: restrições, busca (CSP) e cálculo de probabilidades.
+  * `logic_agent.py`: agente lógico (`logic`).
+  * `probabilistic_agent.py`: agente probabilístico (`prob`).
+* `src/minesweeper/inference/`: raciocínio sobre o tabuleiro visível, usado pelos agentes.
+  * `constraints.py`: restrições dos números e divisão em componentes independentes.
+  * `rules.py`: regra local (forward chaining).
+  * `propositional.py`: base de conhecimento em CNF e DPLL por refutação.
+  * `probability.py`: P(mina) de cada célula por contagem de mundos possíveis.
 * `src/minesweeper/cli/`: interface de terminal.
   * `app.py`: a interface completa (argumentos, configuração, tela, turnos e placar).
   * `render.py`: desenha o tabuleiro.

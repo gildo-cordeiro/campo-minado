@@ -81,3 +81,24 @@ class LogicAgent(Agent):
     def explain(self) -> list[str]:
         return self._reason
 ```
+
+## Reaproveitar a inferência
+
+O raciocínio sobre o tabuleiro fica em `src/minesweeper/inference/` e só depende do
+`Observation`, então qualquer agente pode usá-lo:
+
+```python
+from minesweeper.inference.rules import deduce
+from minesweeper.inference.propositional import deduce_with_dpll
+from minesweeper.inference.probability import compute_probabilities
+
+deduce(observation)            # regra local: células certamente seguras ou minas
+deduce_with_dpll(observation)  # DPLL por refutação: tudo o que os números provam
+result = compute_probabilities(observation)
+result.probabilities           # {(row, col): P(mina)} para cada célula fechada sem bandeira
+result.safe_cells, result.mine_cells   # P = 0 e P = 1
+```
+
+`deduce` e `deduce_with_dpll` devolvem um `DeductionResult` com os conjuntos `safe` e
+`mines`. O `compute_probabilities` também traz métricas do cálculo (`nodes_explored`,
+`components`, `consistent_worlds`, `exact`), úteis para os experimentos.
