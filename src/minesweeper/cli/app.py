@@ -118,6 +118,12 @@ class Confirm(RichConfirm):
         return value == "s"
 
 
+class ChoicePrompt(Prompt):
+    """rich's Prompt with the invalid-choice message in Portuguese."""
+
+    illegal_choice_message = "[prompt.invalid.choice]Opção inválida: digite o número ou o nome"
+
+
 # --- Configuration ---
 
 
@@ -134,6 +140,28 @@ class Settings:
         return f"Nível {self.difficulty}: {DIFFICULTY_LABELS[self.difficulty]}"
 
 
+def ask_choice(console: Console, question: str, options: dict[str, str]) -> str:
+    """Show the options numbered from 1 and return the chosen key.
+
+    options maps each value to its description (may be empty). The player
+    can type the number or the value itself; Enter picks the first option.
+    """
+    values = list(options)
+    console.print(f"[{TITLE_STYLE}]{question}[/{TITLE_STYLE}]")
+    for number, value in enumerate(values, start=1):
+        description = f" [dim]— {options[value]}[/dim]" if options[value] else ""
+        console.print(f"  [bold]{number}[/bold]) {value}{description}")
+    numbers = [str(number) for number in range(1, len(values) + 1)]
+    answer = ChoicePrompt.ask(
+        "Escolha",
+        choices=numbers + values,
+        show_choices=False,
+        default="1",
+        console=console,
+    )
+    return values[int(answer) - 1] if answer in numbers else answer
+
+
 def ask_settings(
     console: Console,
     agents: dict[str, type[Agent]],
@@ -144,23 +172,20 @@ def ask_settings(
     """Ask only the settings that were not given."""
     if mode is None:
         if agents:
-            mode = Prompt.ask(
-                "Modo (human: você joga, agent: um agente joga)",
-                choices=["human", "agent"],
-                default="human",
-                console=console,
+            mode = ask_choice(
+                console,
+                "Modo",
+                {"human": "você joga", "agent": "um agente joga"},
             )
         else:
             console.print("[dim]Nenhum agente implementado ainda: modo human.[/dim]")
             mode = "human"
 
     if mode == "agent" and agent_name is None:
-        agent_name = Prompt.ask("Agente", choices=list(agents), default=next(iter(agents)), console=console)
+        agent_name = ask_choice(console, "Agente", {name: "" for name in agents})
 
     if difficulty is None:
-        for name, label in DIFFICULTY_LABELS.items():
-            console.print(f"[dim]  {name}: {label}[/dim]")
-        difficulty = Prompt.ask("Dificuldade", choices=list(DIFFICULTIES), default="easy", console=console)
+        difficulty = ask_choice(console, "Dificuldade", DIFFICULTY_LABELS)
 
     return Settings(mode, difficulty, agent_name if mode == "agent" else None)
 
