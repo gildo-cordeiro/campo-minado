@@ -41,7 +41,8 @@ from itertools import combinations
 
 from minesweeper.environment import Cell, Observation
 
-from .rules import Constraint, Deduction, DeductionResult, build_constraints
+from .constraints import Constraint, build_constraints, component_cells, split_into_components
+from .rules import Deduction, DeductionResult
 
 Literal = tuple[Cell, bool]
 Clause = frozenset[Literal]
@@ -152,27 +153,6 @@ class KnowledgeBase:
 # ----- deduction over the whole frontier ----------------------------------
 
 
-def _split_into_groups(constraints: list[Constraint]) -> list[list[Constraint]]:
-    """Group constraints that share closed cells (directly or through others).
-
-    Two groups have no cell in common, so what one says never changes the
-    other and each can be solved with a small KB of its own.
-    """
-    groups: list[tuple[set[Cell], list[Constraint]]] = []
-    for constraint in constraints:
-        merged_cells = set(constraint.cells)
-        merged_constraints = [constraint]
-        remaining = []
-        for cells, members in groups:
-            if cells & merged_cells:
-                merged_cells |= cells
-                merged_constraints.extend(members)
-            else:
-                remaining.append((cells, members))
-        groups = remaining + [(merged_cells, merged_constraints)]
-    return [members for _, members in groups]
-
-
 def deduce_with_dpll(observation: Observation) -> DeductionResult:
     """Every frontier cell the numbers prove to be safe or a mine.
 
@@ -182,7 +162,7 @@ def deduce_with_dpll(observation: Observation) -> DeductionResult:
     needs no more questions.
     """
     result = DeductionResult()
-    for group in _split_into_groups(build_constraints(observation)):
+    for group in split_into_components(build_constraints(observation)):
         knowledge_base = KnowledgeBase()
         for constraint in group:
             knowledge_base.tell(constraint)
@@ -192,7 +172,7 @@ def deduce_with_dpll(observation: Observation) -> DeductionResult:
             # Only happens if a flag is wrong: the numbers contradict each other.
             continue
         source = tuple(sorted(cell for constraint in group for cell in constraint.source))
-        cells = sorted(set().union(*(constraint.cells for constraint in group)))
+        cells = component_cells(group)
         seen_values: dict[Cell, set[bool]] = {cell: set() for cell in cells}
 
         def remember(model: Model) -> None:

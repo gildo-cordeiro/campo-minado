@@ -1,11 +1,7 @@
-"""Constraints of the visible board and the fast local rule (forward chaining).
+"""The fast local rule (forward chaining) over the constraints of the board.
 
-Every opened number on the frontier gives one constraint:
-
-    "among my closed neighbors without a flag there are exactly
-     (number - flagged neighbors) mines"
-
-The local rule looks at one constraint at a time:
+The constraints come from constraints.py. The local rule looks at one
+constraint at a time:
 
   * safe: the constraint needs 0 mines, so all its cells are safe;
   * mine: the constraint needs as many mines as it has cells, so all its
@@ -14,9 +10,6 @@ The local rule looks at one constraint at a time:
 It works as forward chaining: each rule is applied directly to the known
 facts. It is fast and sound, but not complete: deductions that need several
 numbers together are left to the DPLL in propositional.py.
-
-Flags are assumed to be correct. This holds for agents that only flag
-deduced mines; a wrong flag (placed by a human) can make the rule wrong.
 """
 
 from __future__ import annotations
@@ -25,18 +18,7 @@ from dataclasses import dataclass, field
 
 from minesweeper.environment import Cell, Observation
 
-
-@dataclass(frozen=True)
-class Constraint:
-    """'Exactly `mines` of these `cells` are mines.'
-
-    source is the opened number that created it. It is used only to explain
-    the deduction.
-    """
-
-    cells: frozenset[Cell]
-    mines: int
-    source: tuple[Cell, ...]
+from .constraints import build_constraints
 
 
 @dataclass(frozen=True)
@@ -71,30 +53,6 @@ class DeductionResult:
             if cell in deduction.cells:
                 return deduction
         return None
-
-
-def build_constraints(observation: Observation) -> list[Constraint]:
-    """One constraint per frontier number, without already flagged cells."""
-    constraints = []
-    for row, col in observation.frontier():
-        closed_neighbors = []
-        flagged_neighbors = 0
-        for neighbor in observation.neighbors(row, col):
-            if observation.is_flagged(*neighbor):
-                flagged_neighbors += 1
-            elif observation.is_hidden(*neighbor):
-                closed_neighbors.append(neighbor)
-        if not closed_neighbors:
-            # Every closed neighbor is flagged: nothing left to deduce here.
-            continue
-        constraints.append(
-            Constraint(
-                cells=frozenset(closed_neighbors),
-                mines=observation.value(row, col) - flagged_neighbors,
-                source=((row, col),),
-            )
-        )
-    return constraints
 
 
 def deduce(observation: Observation) -> DeductionResult:
