@@ -3,7 +3,7 @@
 **Disciplina:** Introdução à Inteligência Artificial (IMD3001)  
 **Semestre:** 2026.2  
 **Professor:** Prof. Dr. André Fonseca  
-**Turma:** [T0X]
+**Turma:** T02
 
 ## Integrantes do Grupo
 * Gildo Cordeiro Duarte (20190146782)
@@ -40,6 +40,14 @@ pip install -e .
 
 O `pip install -e .` instala o pacote em modo editável: as mudanças no código valem na hora,
 sem reinstalar. Ele também cria o comando `minesweeper`, um atalho para `python -m minesweeper`.
+
+Para rodar os experimentos (benchmark e gráficos) é preciso também o
+[`matplotlib`](https://matplotlib.org/), que só serve para desenhar os gráficos e por isso
+é opcional:
+
+```bash
+pip install -e ".[experiments]"
+```
 
 ### 2. Como Executar
 Ative o ambiente virtual antes de rodar (`source .venv/bin/activate`). A instalação só
@@ -99,6 +107,28 @@ resumo da partida (jogadas, chutes, fração aberta e tempo por jogada). `--dela
 intervalo entre as jogadas, em segundos (padrão: 0.4), e `--step` troca o intervalo por
 Enter. Ao fim de cada partida dá pra jogar de novo e trocar as configurações.
 
+### 3. Como Rodar os Experimentos
+O benchmark faz cada agente jogar as mesmas seeds (0, 1, 2, ...) nos três níveis. Precisa do
+`matplotlib` (`pip install -e ".[experiments]"`).
+
+```bash
+# Benchmark completo: 500 partidas por agente e nível (leva alguns minutos)
+python experiments/benchmark.py
+
+# Rodada rápida, ou só alguns níveis e agentes
+python experiments/benchmark.py --games 50
+python experiments/benchmark.py --levels easy medium --agents logic prob
+
+# Refazer a tabela e os gráficos a partir do CSV já gerado, sem jogar de novo
+python experiments/benchmark.py --plot-only
+
+# Ver todas as opções
+python experiments/benchmark.py --help
+```
+
+Cada partida vira uma linha em `experiments/results/benchmark.csv`. A tabela de resultados
+aparece no terminal em Markdown e os gráficos são salvos em `assets/`.
+
 ## Estrutura dos Arquivos
 
 * `src/minesweeper/environment/`: tabuleiro, regras do jogo e percepções do agente.
@@ -116,13 +146,90 @@ Enter. Ao fim de cada partida dá pra jogar de novo e trocar as configurações.
   * `render.py`: desenha o tabuleiro.
   * `commands.py` e `coords.py`: interpretam o que o jogador digita (`C4`, `!C4`).
   * `registry.py`: encontra os agentes pelo nome.
-* `experiments/`: scripts de benchmark e resultados.
+* `experiments/`: benchmark dos agentes.
+  * `benchmark.py`: roda as partidas, salva o CSV, monta a tabela e desenha os gráficos.
+  * `results/`: CSV gerado pelo benchmark (não vai para o git).
 * `docs/`: modelagem PEAS e documentação.
-* `assets/`: imagens e gráficos de resultados.
+* `assets/`: gráficos de resultados, gerados por `experiments/benchmark.py`.
 * `pyproject.toml`: metadados do pacote, dependências e o comando `minesweeper`.
 
 ## Resultados e Demonstração
-*(em desenvolvimento)*
+
+### Como foi medido
+Cada agente jogou **500 partidas por nível**, com as seeds 0 a 499 (as mesmas para todos), com
+`python experiments/benchmark.py`. A taxa de vitória traz o intervalo de confiança de 95%
+(Wilson). Os resultados completos, partida a partida, ficam em
+`experiments/results/benchmark.csv` (gerado, fora do git).
+
+| Nível | Agente | Partidas | Taxa de vitória (IC 95%) | Células abertas (média) | Chutes por partida | Tempo por jogada |
+|---|---|---:|---:|---:|---:|---:|
+| easy | `random` | 500 | 0.0% (0.0%–0.8%) | 63.4% | 3.16 | 0.04 ms |
+| easy | `logic` | 500 | 92.4% (89.7%–94.4%) | 99.4% | 0.21 | 0.41 ms |
+| easy | `prob` | 500 | 95.8% (93.7%–97.2%) | 99.7% | 0.12 | 0.11 ms |
+| medium | `random` | 500 | 0.0% (0.0%–0.8%) | 27.8% | 2.46 | 0.11 ms |
+| medium | `logic` | 500 | 76.8% (72.9%–80.3%) | 96.4% | 0.58 | 1.29 ms |
+| medium | `prob` | 500 | 85.6% (82.3%–88.4%) | 99.1% | 0.45 | 0.23 ms |
+| hard | `random` | 500 | 0.0% (0.0%–0.8%) | 10.5% | 2.41 | 0.20 ms |
+| hard | `logic` | 500 | 32.0% (28.1%–36.2%) | 83.3% | 1.87 | 2.54 ms |
+| hard | `prob` | 500 | 49.0% (44.6%–53.4%) | 93.6% | 2.61 | 0.67 ms |
+
+"Células abertas" é a média da fração das células seguras abertas até o fim da partida
+(100% é vitória). "Tempo por jogada" é o tempo gasto só dentro de `choose_action`, somado
+em todas as partidas e dividido pelo total de jogadas.
+
+![Taxa de vitória por nível](assets/taxa_vitoria.png)
+
+![Chutes por partida](assets/chutes_por_partida.png)
+
+![Células seguras abertas](assets/celulas_abertas.png)
+
+![Tempo de decisão por jogada](assets/tempo_por_jogada.png)
+
+### O que os números mostram
+* **O agente aleatório nunca venceu** (0 em 1.500 partidas). Ele perde em poucas jogadas, e a
+  fração aberta cai com o tamanho do tabuleiro (63,4% no easy contra 10,5% no hard).
+* **O agente probabilístico vence mais que o lógico nos três níveis**: 95,8% contra 92,4% no
+  easy, 85,6% contra 76,8% no medium e 49,0% contra 32,0% no hard. No medium e no hard os
+  intervalos de confiança não se sobrepõem. No easy eles se tocam um pouco, então ali a
+  diferença não está bem estabelecida. A vantagem cresce com a dificuldade, que é onde sobram
+  mais situações em que nenhuma célula é certa.
+* **Nos níveis easy e medium, os dois agentes chutam menos de uma vez por partida.** No hard
+  o lógico chuta 1,87 vezes por partida e o probabilístico 2,61. Os chutes por partida
+  dependem de até onde a partida chega: o probabilístico chega mais longe (93,6% das células
+  abertas contra 83,3%) e por isso tem mais ocasiões de chutar. Esse número sozinho não mede a
+  qualidade do chute.
+* **O tempo de decisão é de frações de milissegundo por jogada** e não atrapalha em nenhum
+  nível. O lógico é mais lento que o probabilístico (2,54 ms contra 0,67 ms no hard). Pela
+  leitura do código, uma explicação provável é que o probabilístico reaproveita as certezas de
+  um mesmo cálculo para várias jogadas, enquanto o lógico recomeça a dedução a cada jogada.
+  Isso não foi medido.
+
+### Limitações
+* **A mesma seed não dá o mesmo tabuleiro para o agente aleatório.** O tabuleiro só é sorteado
+  na primeira jogada e depende dela. O lógico e o probabilístico abrem o centro, então jogam
+  tabuleiros idênticos entre si; o aleatório abre uma célula qualquer e joga outro tabuleiro
+  (conferimos: em 50 seeds, só 1 coincidiu). A comparação com o aleatório é válida como linha
+  de base, mas não é partida a partida.
+* **"Chute" não é a mesma coisa nos dois agentes.** O lógico chuta uma célula fechada ao
+  acaso; o probabilístico abre a de menor P(mina). Por isso o número de chutes não deve ser
+  lido sem a taxa de vitória.
+* **O benchmark não registra se o cálculo de probabilidades bateu o limite de nós.** Nesse
+  caso o resultado é uma estimativa (`exact=False`) e o agente não confia nas certezas dele,
+  mas o CSV não mostra quantas vezes isso ocorreu.
+* **Precisão:** com 500 partidas, a taxa de vitória tem margem de cerca de 4 pontos
+  percentuais para cima e para baixo no pior caso. O tempo por jogada depende da máquina e
+  deve ser lido só como ordem de grandeza.
+* O projeto não tem testes automatizados; a verificação dos agentes foi feita rodando
+  partidas.
+
+### Melhorias possíveis
+* Registrar no CSV se o cálculo foi exato e quantos nós foram explorados.
+* Fazer o agente aleatório abrir o centro na primeira jogada, para os três agentes jogarem
+  exatamente o mesmo tabuleiro.
+* Trocar o chute ao acaso do agente lógico por uma escolha melhor, para isolar quanto do ganho
+  do probabilístico vem só da escolha do chute.
+* Os modos opcionais de disputa contra o agente (versus e caça às minas), descritos nas issues
+  #14 e #15.
 
 ## Referências
 
