@@ -103,6 +103,7 @@ Enter. Ao fim de cada partida dá pra jogar de novo e trocar as configurações.
 
 * `src/minesweeper/environment/`: tabuleiro, regras do jogo e percepções do agente.
 * `src/minesweeper/agents/`: implementações dos agentes.
+  * `random_agent.py`: agente aleatório, linha de base (`random`).
   * `logic_agent.py`: agente lógico (`logic`).
   * `probabilistic_agent.py`: agente probabilístico (`prob`).
 * `src/minesweeper/inference/`: raciocínio sobre o tabuleiro visível, usado pelos agentes.
