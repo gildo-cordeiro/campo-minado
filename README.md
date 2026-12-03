@@ -26,12 +26,14 @@ A modelagem PEAS e a arquitetura do agente estão em [`docs/PEAS.md`](docs/PEAS.
 ## Guia de Instalação e Execução
 
 ### 1. Instalação das Dependências
-Certifique-se de ter o **Python 3.10+** instalado.
+Certifique-se de ter o **Python 3.10+** instalado. A única dependência é o
+[`rich`](https://github.com/Textualize/rich), que desenha o tabuleiro e os painéis no
+terminal; ele é instalado automaticamente no último passo.
 
 ```bash
 git clone https://github.com/gildo-cordeiro/campo-minado.git
 cd campo-minado
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
 ```
@@ -40,13 +42,12 @@ O `pip install -e .` instala o pacote em modo editável: as mudanças no código
 sem reinstalar. Ele também cria o comando `minesweeper`, um atalho para `python -m minesweeper`.
 
 ### 2. Como Executar
-*(em desenvolvimento)*
-
 Ative o ambiente virtual antes de rodar (`source .venv/bin/activate`). A instalação só
 precisa ser feita uma vez; nas próximas sessões basta ativar o venv.
 
 ```bash
-# Escolher modo, agente e dificuldade pelo menu (digite o número da opção)
+# Escolher tudo pelo menu: modo, agente, dificuldade, probabilidades e ritmo do agente
+# (digite o número da opção)
 python -m minesweeper
 
 # Jogar como humano (digite '?' no jogo para ver os comandos)
