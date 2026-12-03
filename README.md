@@ -7,8 +7,9 @@
 
 ## Integrantes do Grupo
 * Gildo Cordeiro Duarte (20190146782)
-* Nome Completo (Matrícula)
-* Nome Completo (Matrícula)
+* Pedro Victor Arruda Câmara Vilela Cid (20220043414)
+* Fábio Augusto Vieira de Sales Vila (20240010214)
+* Francisco Willem Romao Moreira (20220036966)
 
 ## Descrição do Projeto
 Agente que joga Campo Minado automaticamente, pelo terminal. A cada jogada o agente
@@ -55,8 +56,11 @@ python -m minesweeper --mode human --difficulty easy
 python -m minesweeper --mode agent --agent logic --difficulty easy --seed 42
 python -m minesweeper --mode agent --agent prob --difficulty hard
 
-# Em desenvolvimento: mostrar as probabilidades do agente probabilístico
+# Mostrar o P(mina) de cada célula fechada sobre o tabuleiro
 python -m minesweeper --mode agent --agent prob --show-prob --seed 42
+
+# Assistir o agente jogada por jogada, avançando com Enter
+python -m minesweeper --mode agent --agent logic --step --seed 42
 
 # Ver todas as opções
 python -m minesweeper --help
@@ -71,19 +75,28 @@ minesweeper --mode human --difficulty easy
 
 **Como jogar:** as células têm nome no estilo xadrez, com a letra da coluna e o número
 da linha (o tabuleiro mostra os dois). Digite `C4` para abrir a célula C4 e `!C4` para
-colocar ou tirar a bandeira. `?` mostra a ajuda e `q` sai.
+colocar ou tirar a bandeira. `p` liga e desliga as probabilidades (dica), `?` mostra a
+ajuda e `q` sai.
 
-Sem argumentos (`python -m minesweeper`), o jogo pergunta o modo, o agente e a dificuldade.
+Sem argumentos (`python -m minesweeper`), o jogo pergunta o modo, o agente, a dificuldade,
+se mostra as probabilidades e, no modo agente, se as jogadas avançam sozinhas ou com Enter.
 O que for passado por argumento não é perguntado.
 
-A tela é redesenhada a cada jogada:
+A tela é atualizada no lugar a cada jogada:
 
 * **Tabuleiro** à esquerda, com a seed no título e as minas restantes e jogadas embaixo;
 * **Log de Jogadas** (modo humano) ou **Log de Raciocínio do Agente** (modo agente) à direita;
 * **Legenda** com os símbolos e o placar da sessão.
 
-Ao fim de cada partida dá pra jogar de novo e trocar as configurações. No modo agente,
-`--delay` controla o intervalo entre as jogadas, em segundos (padrão: 0.4).
+Com as probabilidades ligadas (`--show-prob` ou `p` no jogo), cada célula fechada mostra
+a chance de ter mina em porcentagem, do verde (baixa) ao vermelho (alta); `0` é segura com
+certeza e `M` é mina com certeza. O cálculo é o mesmo do agente probabilístico (contagem
+de mundos possíveis) e vale para qualquer modo e agente.
+
+No modo agente, cada jogada no log diz se foi **certeza** ou **chute**, e ao fim aparece o
+resumo da partida (jogadas, chutes, fração aberta e tempo por jogada). `--delay` controla o
+intervalo entre as jogadas, em segundos (padrão: 0.4), e `--step` troca o intervalo por
+Enter. Ao fim de cada partida dá pra jogar de novo e trocar as configurações.
 
 ## Estrutura dos Arquivos
 

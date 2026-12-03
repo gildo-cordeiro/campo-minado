@@ -18,6 +18,7 @@ class CommandKind(str, Enum):
     REVEAL = "reveal"
     FLAG = "flag"
     HELP = "help"
+    PROBABILITIES = "probabilities"
     QUIT = "quit"
 
 
@@ -38,6 +39,8 @@ _WORDS = {
     "?": CommandKind.HELP,
     "ajuda": CommandKind.HELP,
     "help": CommandKind.HELP,
+    "p": CommandKind.PROBABILITIES,
+    "dica": CommandKind.PROBABILITIES,
     "q": CommandKind.QUIT,
     "sair": CommandKind.QUIT,
     "quit": CommandKind.QUIT,
@@ -47,6 +50,7 @@ HELP_TEXT = """\
 Digite a célula pelo nome: a letra da coluna e o número da linha.
   C4     abrir a célula C4
   !C4    colocar ou tirar bandeira em C4
+  p      mostrar ou esconder as probabilidades (dica)
   ?      mostrar esta ajuda
   q      sair da partida
 Maiúsculas e minúsculas tanto faz (c4 = C4)."""
