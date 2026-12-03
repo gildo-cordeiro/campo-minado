@@ -6,6 +6,7 @@ Public API (import from here):
 """
 
 from .base import Action, ActionType, Agent
+from .random_agent import RandomAgent
 from .runner import AgentStuckError, GameResult, play_game
 
 __all__ = [
@@ -14,5 +15,6 @@ __all__ = [
     "Agent",
     "AgentStuckError",
     "GameResult",
+    "RandomAgent",
     "play_game",
 ]

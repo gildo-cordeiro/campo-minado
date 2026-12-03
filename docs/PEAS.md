@@ -39,6 +39,6 @@ O agente é **baseado em conhecimento com raciocínio probabilístico**:
 
 | Agente | Ideia | Conteúdo da disciplina |
 |---|---|---|
-| Aleatório (`random`, pendente) | Abre uma célula fechada qualquer | Linha de base |
+| Aleatório (`random`) | Abre uma célula fechada qualquer | Linha de base |
 | Lógico (`logic`) | Regra local e DPLL por refutação; chuta ao acaso quando nada é provado | Agentes lógicos: base de conhecimento, forward chaining, DPLL |
 | Probabilístico (`prob`) | Conta os mundos possíveis compatíveis com os números e abre a menor P(mina) | Incerteza: probabilidade condicional, normalização, utilidade esperada |
