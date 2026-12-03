@@ -291,7 +291,10 @@ class MinesweeperCLI:
         return Panel(body, title=title, subtitle=subtitle)
 
     def render_legend(self) -> Panel:
-        score = f"Placar ({self.player_label}) — vitórias {self.wins} × {self.losses} derrotas"
+        who = "Suas partidas" if self.agent is None else f"Partidas do agente {self.agent.name}"
+        wins = f"{self.wins} {'vitória' if self.wins == 1 else 'vitórias'}"
+        losses = f"{self.losses} {'derrota' if self.losses == 1 else 'derrotas'}"
+        score = f"{who} nesta sessão: {wins}, {losses}"
         return Panel(Text.from_markup(f"{LEGEND}\n{score}", justify="center"), title="Legenda")
 
     def _height(self, renderable: RenderableType) -> int:
