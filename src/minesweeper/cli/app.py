@@ -51,6 +51,8 @@ from minesweeper.environment import (
     get_config,
 )
 
+from minesweeper.inference.probability import compute_probabilities
+
 from .commands import HELP_TEXT, Command, CommandError, CommandKind, parse_command
 from .coords import cell_label, col_label
 from .registry import discover_agents
@@ -70,13 +72,18 @@ LOG_MIN_LINES = 5  # the log is never shorter than this, even in a small termina
 DEFAULT_DELAY = 0.4
 ERASE_BELOW_CURSOR = "\x1b[0J"  # ANSI: erase from the cursor to the end of the screen
 
-MOVE_PROMPT = f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), !C4 bandeira, ? ajuda, q sair: "
+MOVE_PROMPT = f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), !C4 bandeira, p dica, ? ajuda, q sair: "
+STEP_PROMPT = "[dim]Enter: próxima jogada  ·  q: sair[/dim] "
 _ANSI_CODE = re.compile(r"(\x1b\[[0-9;]*m)")
 
 LEGEND = (
     "[dim]#[/dim]:fechada  [dim].[/dim]:vazia  [bold bright_blue]1[/bold bright_blue]-8:minas vizinhas  "
     "[bold magenta]F[/bold magenta]:bandeira  [red]*[/red]:mina  "
     "[bold yellow]x[/bold yellow]:bandeira errada  [reverse][ ][/reverse]:última jogada"
+)
+PROBABILITY_LEGEND = (
+    "Probabilidades: [bold green]0[/bold green]:segura  "
+    "[green]1[/green]-[red]99[/red]:P(mina) em %  [bold red]M[/bold red]:mina certa"
 )
 
 # Below this width the board and the log side by side do not fit, so the log
@@ -87,6 +94,19 @@ BOARD_MIN_WIDTH = 50  # room for the board panel title and subtitle
 DIFFICULTY_LABELS = {
     name: f"{config.rows}x{config.cols}, {config.mines} minas" for name, config in DIFFICULTIES.items()
 }
+
+
+def discard_pending_input() -> None:
+    """Throw away keys typed while nobody was reading (e.g. Enter pressed while
+    the agent played), so they do not answer the next question by themselves.
+    """
+    if not sys.stdin.isatty():
+        return
+    try:
+        import termios
+    except ImportError:  # Windows
+        return
+    termios.tcflush(sys.stdin, termios.TCIFLUSH)
 
 
 def read_move(console: Console) -> str:
@@ -137,6 +157,8 @@ class Settings:
     mode: str
     difficulty: str
     agent_name: str | None = None
+    show_probabilities: bool = False
+    step_by_step: bool = False  # agent mode: wait for Enter between moves
 
     @property
     def level_label(self) -> str:
@@ -171,6 +193,9 @@ def ask_settings(
     mode: str | None = None,
     difficulty: str | None = None,
     agent_name: str | None = None,
+    show_probabilities: bool | None = None,
+    step_by_step: bool | None = None,
+    delay: float = 0.0,
 ) -> Settings:
     """Ask only the settings that were not given."""
     if mode is None:
@@ -190,7 +215,28 @@ def ask_settings(
     if difficulty is None:
         difficulty = ask_choice(console, "Dificuldade", DIFFICULTY_LABELS)
 
-    return Settings(mode, difficulty, agent_name if mode == "agent" else None)
+    if show_probabilities is None:
+        description = "P(mina) de cada célula fechada sobre o tabuleiro"
+        if mode == "human":
+            description += " (dá para ligar e desligar no jogo com p)"
+        answer = ask_choice(console, "Probabilidades", {"não": "tabuleiro normal", "sim": description})
+        show_probabilities = answer == "sim"
+
+    if mode == "agent" and step_by_step is None:
+        answer = ask_choice(
+            console,
+            "Ritmo do agente",
+            {"automático": f"uma jogada a cada {delay:g} s", "passo a passo": "avança com Enter"},
+        )
+        step_by_step = answer == "passo a passo"
+
+    return Settings(
+        mode,
+        difficulty,
+        agent_name if mode == "agent" else None,
+        show_probabilities,
+        bool(step_by_step) and mode == "agent",
+    )
 
 
 # --- Interface ---
@@ -218,6 +264,7 @@ class MinesweeperCLI:
 
     def configure(self, settings: Settings) -> None:
         self.settings = settings
+        self.show_probabilities = settings.show_probabilities
         self.config = get_config(settings.difficulty)
         self.agent: Agent | None = None
         if settings.mode == "agent":
@@ -228,6 +275,7 @@ class MinesweeperCLI:
         seed = self.next_seed if self.next_seed is not None else random.randrange(2**31)
         self.next_seed = None  # only the first game uses the --seed given
         self.game = Game(self.config, seed=seed)
+        self._probabilities: tuple[int, dict[Cell, float]] | None = None
         self.log: list[str] = []
         self.highlight: Cell | None = None
         self.message = ""
@@ -243,12 +291,31 @@ class MinesweeperCLI:
         game = self.game
         observation = game.observe()
         mines = game.mine_positions() if game.is_over else frozenset()
-        board = render_board(observation, mines=mines, exploded=game.exploded_cell, highlight=self.highlight)
+        board = render_board(
+            observation,
+            mines=mines,
+            exploded=game.exploded_cell,
+            highlight=self.highlight,
+            probabilities=self.current_probabilities(),
+        )
         return Panel(
             Align.center(board),
             title=f"Tabuleiro (seed {game.seed})",
             subtitle=status_line(observation).plain,
         )
+
+    def current_probabilities(self) -> dict[Cell, float] | None:
+        """P(mine) of the closed cells of the board on screen, if they are shown.
+
+        Computed at most once per board state (the move counter changes with
+        every move that changes the board).
+        """
+        if not self.show_probabilities or self.game.is_over:
+            return None
+        moves = self.game.moves
+        if self._probabilities is None or self._probabilities[0] != moves:
+            self._probabilities = (moves, compute_probabilities(self.game.observe()).probabilities)
+        return self._probabilities[1]
 
     def render_log(self, width: int, visible_lines: int) -> Panel:
         """The end of the log, `visible_lines` tall, with a scroll bar when it does not fit.
@@ -295,7 +362,8 @@ class MinesweeperCLI:
         wins = f"{self.wins} {'vitória' if self.wins == 1 else 'vitórias'}"
         losses = f"{self.losses} {'derrota' if self.losses == 1 else 'derrotas'}"
         score = f"{who} nesta sessão: {wins}, {losses}"
-        return Panel(Text.from_markup(f"{LEGEND}\n{score}", justify="center"), title="Legenda")
+        lines = [LEGEND, PROBABILITY_LEGEND, score] if self.show_probabilities else [LEGEND, score]
+        return Panel(Text.from_markup("\n".join(lines), justify="center"), title="Legenda")
 
     def _height(self, renderable: RenderableType) -> int:
         """Number of terminal lines a renderable takes at the full width."""
@@ -376,6 +444,10 @@ class MinesweeperCLI:
             if command.kind is CommandKind.HELP:
                 self.console.print(Panel(HELP_TEXT, title="Ajuda", expand=False))
                 continue
+            if command.kind is CommandKind.PROBABILITIES:
+                self.show_probabilities = not self.show_probabilities
+                self.render()
+                continue
             return command
 
     def human_turn(self) -> None:
@@ -395,12 +467,21 @@ class MinesweeperCLI:
 
     def on_agent_step(self, _observation: Observation, action: Action, result: MoveResult) -> None:
         assert self.agent is not None
-        self.log.append(move_header(self.game.moves, action, result))
+        self.log.append(move_header(self.game.moves, action, result, by_agent=True))
         self.log.extend(self.agent.explain())
         self.highlight = action.cell
         if not self.game.is_over:
             self.render()
+            self.wait_next_move()
+
+    def wait_next_move(self) -> None:
+        """Pause between agent moves: Enter in step-by-step mode, else the delay."""
+        if not self.settings.step_by_step:
             time.sleep(self.delay)
+            return
+        answer = self.console.input(STEP_PROMPT)
+        if answer.strip().lower() in ("q", "sair"):
+            raise KeyboardInterrupt
 
     def agent_game(self) -> GameResult | None:
         assert self.agent is not None
@@ -422,6 +503,14 @@ class MinesweeperCLI:
                 self.render()
                 self.human_turn()
             self.finish(None)
+            self.render()
+            return
+
+        if self.settings.step_by_step:
+            # The screen must stay still while waiting for Enter, so no Live here.
+            self.render()
+            self.wait_next_move()
+            self.finish(self.agent_game())
             self.render()
             return
 
@@ -456,10 +545,11 @@ class MinesweeperCLI:
         try:
             while True:
                 self.play_game()
+                discard_pending_input()
                 if not Confirm.ask("Jogar novamente?", default=True, console=self.console):
                     break
                 if Confirm.ask("Alterar configurações?", default=False, console=self.console):
-                    self.configure(ask_settings(self.console, self.agents))
+                    self.configure(ask_settings(self.console, self.agents, delay=self.delay))
         except (KeyboardInterrupt, EOFError):
             pass
         self.console.print(f"\n[{TITLE_STYLE}]Sessão encerrada.[/{TITLE_STYLE}]")
@@ -504,13 +594,23 @@ def apply_command(game: Game, command: Command) -> MoveResult | str:
     return result
 
 
-def describe_move(action: Action, result: MoveResult) -> str:
-    """'abrir C4', 'bandeira em C4'... with markers for guesses and mines."""
+def describe_move(action: Action, result: MoveResult, by_agent: bool = False) -> str:
+    """'abrir C4', 'bandeira em C4'... with markers for guesses and mines.
+
+    For agent moves it also says whether the move was certain or a guess
+    (a human move has no such information).
+    """
     cell = cell_label(action.cell)
+    if action.is_guess:
+        marker = " [yellow]\\[chute][/yellow]"
+    elif by_agent:
+        marker = " [green]\\[certeza][/green]"
+    else:
+        marker = ""
     if result.action == "reveal":
-        text = f"abrir {cell}" + (" [yellow]\\[chute][/yellow]" if action.is_guess else "")
+        text = f"abrir {cell}{marker}"
     elif result.action == "flag":
-        text = f"bandeira em {cell}"
+        text = f"bandeira em {cell}{marker}"
     else:
         text = f"tirar bandeira de {cell}"
     if result.hit_mine:
@@ -520,8 +620,8 @@ def describe_move(action: Action, result: MoveResult) -> str:
     return text
 
 
-def move_header(number: int, action: Action, result: MoveResult) -> str:
-    return f"[bold white]─── Jogada {number}: {describe_move(action, result)} ───[/bold white]"
+def move_header(number: int, action: Action, result: MoveResult, by_agent: bool = False) -> str:
+    return f"[bold white]─── Jogada {number}: {describe_move(action, result, by_agent)} ───[/bold white]"
 
 
 def summary_lines(outcome: GameResult) -> list[str]:
@@ -571,6 +671,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_DELAY,
         help=f"segundos entre as jogadas do agente (padrão: {DEFAULT_DELAY})",
     )
+    parser.add_argument(
+        "--show-prob",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="mostra o P(mina) de cada célula fechada sobre o tabuleiro",
+    )
+    parser.add_argument(
+        "--step",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="modo agente: avança uma jogada por vez com Enter",
+    )
     return parser
 
 
@@ -591,12 +703,26 @@ def main(argv: Sequence[str] | None = None, console: Console | None = None) -> i
     if args.mode == "agent" and not agents:
         parser.error("nenhum agente foi implementado ainda em minesweeper.agents")
 
-    needs_questions = args.mode is None or args.difficulty is None or (args.mode == "agent" and args.agent is None)
+    needs_questions = (
+        args.mode is None
+        or args.difficulty is None
+        or args.show_prob is None
+        or (args.mode == "agent" and (args.agent is None or args.step is None))
+    )
     if needs_questions:
         console.clear()
         console.print(header_panel("configuração", "[dim]Ctrl+C para sair[/dim]"))
     try:
-        settings = ask_settings(console, agents, args.mode, args.difficulty, args.agent)
+        settings = ask_settings(
+            console,
+            agents,
+            args.mode,
+            args.difficulty,
+            args.agent,
+            args.show_prob,
+            args.step,
+            delay=args.delay,
+        )
     except (KeyboardInterrupt, EOFError):
         return 0
 
