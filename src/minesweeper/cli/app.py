@@ -152,7 +152,7 @@ class ChoicePrompt(Prompt):
 
 @dataclass
 class Settings:
-    """mode is 'human' or 'agent'; agent_name is only set in agent mode."""
+    """CLI settings; agent_name is set for agent and versus modes."""
 
     mode: str
     difficulty: str
@@ -203,13 +203,13 @@ def ask_settings(
             mode = ask_choice(
                 console,
                 "Modo",
-                {"human": "você joga", "agent": "um agente joga"},
+                {"human": "você joga", "agent": "um agente joga", "versus": "você contra um agente"},
             )
         else:
             console.print("[dim]Nenhum agente implementado ainda: modo human.[/dim]")
             mode = "human"
 
-    if mode == "agent" and agent_name is None:
+    if mode in ("agent", "versus") and agent_name is None:
         agent_name = ask_choice(console, "Agente", {name: "" for name in agents})
 
     if difficulty is None:
@@ -217,7 +217,7 @@ def ask_settings(
 
     if show_probabilities is None:
         description = "P(mina) de cada célula fechada sobre o tabuleiro"
-        if mode == "human":
+        if mode in ("human", "versus"):
             description += " (dá para ligar e desligar no jogo com p)"
         answer = ask_choice(console, "Probabilidades", {"não": "tabuleiro normal", "sim": description})
         show_probabilities = answer == "sim"
@@ -233,7 +233,7 @@ def ask_settings(
     return Settings(
         mode,
         difficulty,
-        agent_name if mode == "agent" else None,
+        agent_name if mode in ("agent", "versus") else None,
         show_probabilities,
         bool(step_by_step) and mode == "agent",
     )
@@ -259,6 +259,9 @@ class MinesweeperCLI:
         self.next_seed = seed
         self.wins = 0
         self.losses = 0
+        self.versus_human_wins = 0
+        self.versus_agent_wins = 0
+        self.versus_draws = 0
         self.live: Live | None = None  # set while an agent game is on screen
         self.configure(settings)
 
@@ -267,7 +270,7 @@ class MinesweeperCLI:
         self.show_probabilities = settings.show_probabilities
         self.config = get_config(settings.difficulty)
         self.agent: Agent | None = None
-        if settings.mode == "agent":
+        if settings.mode in ("agent", "versus"):
             assert settings.agent_name is not None
             self.agent = self.agents[settings.agent_name]()
 
@@ -279,9 +282,13 @@ class MinesweeperCLI:
         self.log: list[str] = []
         self.highlight: Cell | None = None
         self.message = ""
+        self.human_guesses = 0
+        self.first_reveal: Cell | None = None
 
     @property
     def player_label(self) -> str:
+        if self.settings.mode == "versus":
+            return f"Versus: sua vez contra {self.agent.name}"
         return "Humano" if self.agent is None else f"Agente {self.agent.name}"
 
     # --- Rendering ---
@@ -325,7 +332,11 @@ class MinesweeperCLI:
         The bar on the right is only a position indicator: the thumb (┃)
         shows which part of the whole log is on screen.
         """
-        title = "Log de Jogadas" if self.agent is None else "Log de Raciocínio do Agente"
+        title = (
+            "Log de Jogadas"
+            if self.agent is None or self.settings.mode == "versus"
+            else "Log de Raciocínio do Agente"
+        )
         text_width = max(width - 4 - 2, 10)  # borders and padding, then the bar and a gap
         entries = self.log or ["[dim]Aguardando a primeira jogada...[/dim]"]
         lines: list[Text] = []
@@ -358,6 +369,15 @@ class MinesweeperCLI:
         return Panel(body, title=title, subtitle=subtitle)
 
     def render_legend(self) -> Panel:
+        if self.settings.mode == "versus":
+            score = (
+                f"Placar da sessão: você {self.versus_human_wins} × "
+                f"{self.agent.name} {self.versus_agent_wins} (empates: {self.versus_draws})"
+            )
+            lines = [LEGEND, PROBABILITY_LEGEND, score] if self.show_probabilities else [LEGEND, score]
+            return Panel(
+                Text.from_markup("\n".join(lines), justify="center"), title="Legenda"
+            )
         who = "Suas partidas" if self.agent is None else f"Partidas do agente {self.agent.name}"
         wins = f"{self.wins} {'vitória' if self.wins == 1 else 'vitórias'}"
         losses = f"{self.losses} {'derrota' if self.losses == 1 else 'derrotas'}"
@@ -459,6 +479,13 @@ class MinesweeperCLI:
             self.console.print(f"[red]{result}[/red]")
 
         self.highlight = result.cell
+        if command.kind is CommandKind.REVEAL and result.changed:
+            if self.first_reveal is None:
+                self.first_reveal = result.cell
+            if self.settings.mode == "versus" and Confirm.ask(
+                "Essa abertura foi um chute?", default=False, console=self.console
+            ):
+                self.human_guesses += 1
         self.log.append(move_header(self.game.moves, command_to_action(command), result))
         if len(result.revealed) > 1:
             self.log.append(f"  abriu {len(result.revealed)} células")
@@ -498,12 +525,15 @@ class MinesweeperCLI:
         # Cleared once per game, so the screen starts at the top of the terminal.
         self.console.clear()
 
-        if self.agent is None:
+        if self.agent is None or self.settings.mode == "versus":
             while not self.game.is_over:
                 self.render()
                 self.human_turn()
-            self.finish(None)
-            self.render()
+            if self.settings.mode == "versus":
+                self.play_versus_agent()
+            else:
+                self.finish(None)
+                self.render()
             return
 
         if self.settings.step_by_step:
@@ -523,6 +553,50 @@ class MinesweeperCLI:
                 self.render()
             finally:
                 self.live = None
+
+    def play_versus_agent(self) -> None:
+        """Replay the same seeded board for the selected agent."""
+        assert self.agent is not None and self.first_reveal is not None
+        human_status = self.game.status
+        human_moves = self.game.moves
+        human_revealed = self.game.revealed_count
+        human_guesses = self.human_guesses
+        opening = self.first_reveal
+        self.game = Game(self.config, seed=self.game.seed)
+        self.game.reveal(*opening)
+        self._probabilities = None
+        self.highlight = opening
+        self.log.append(f"[bold cyan]Agora joga {self.agent.name} no mesmo tabuleiro.[/bold cyan]")
+        self.render()
+        self.wait_next_move()
+        try:
+            outcome = play_game(self.agent, self.game, on_step=self.on_agent_step)
+        except AgentStuckError as error:
+            self.log.append(f"[bold red]{error}[/bold red]")
+            outcome = None
+
+        if outcome is not None:
+            agent_moves = outcome.moves  # GameResult already includes the mirrored opening.
+            agent_rank = (outcome.won, -outcome.guesses, -agent_moves)
+            human_rank = (human_status is GameStatus.WON, -human_guesses, -human_moves)
+            self.log.extend([
+                "[bold]Comparação da rodada[/bold]",
+                f"Você: {'vitória' if human_status is GameStatus.WON else 'derrota'} | chutes={human_guesses} | jogadas={human_moves} | células abertas={human_revealed}",
+                f"{self.agent.name}: {'vitória' if outcome.won else 'derrota'} | chutes={outcome.guesses} | jogadas={agent_moves} | células abertas={outcome.revealed_cells}",
+            ])
+            if human_rank > agent_rank:
+                self.versus_human_wins += 1
+                self.message = "[bold green]Você venceu o versus![/bold green]"
+            elif agent_rank > human_rank:
+                self.versus_agent_wins += 1
+                self.message = f"[bold red]{self.agent.name} venceu o versus.[/bold red]"
+            else:
+                self.versus_draws += 1
+                self.message = "[bold yellow]Empate![/bold yellow]"
+        else:
+            self.message = "[bold yellow]Partida do agente não terminou.[/bold yellow]"
+        self.log.append(self.message)
+        self.render()
 
     def finish(self, outcome: GameResult | None) -> None:
         """Update the score and write the end-of-game message."""
@@ -647,8 +721,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("human", "agent"),
-        help="human: você joga; agent: um agente joga",
+        choices=("human", "agent", "versus"),
+        help="human: você joga; agent: um agente joga; versus: você contra um agente",
     )
     parser.add_argument(
         "--difficulty",
@@ -658,7 +732,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--agent",
         metavar="NOME",
-        help="nome do agente (modo agent)",
+        help="nome do agente (modos agent e versus)",
     )
     parser.add_argument(
         "--seed",
@@ -700,7 +774,7 @@ def main(argv: Sequence[str] | None = None, console: Console | None = None) -> i
             parser.error(f"agente '{args.agent}' não existe (disponíveis: {', '.join(agents)})")
         if args.mode is None:
             args.mode = "agent"
-    if args.mode == "agent" and not agents:
+    if args.mode in ("agent", "versus") and not agents:
         parser.error("nenhum agente foi implementado ainda em minesweeper.agents")
 
     needs_questions = (
@@ -708,6 +782,7 @@ def main(argv: Sequence[str] | None = None, console: Console | None = None) -> i
         or args.difficulty is None
         or args.show_prob is None
         or (args.mode == "agent" and (args.agent is None or args.step is None))
+        or (args.mode == "versus" and args.agent is None)
     )
     if needs_questions:
         console.clear()
