@@ -61,6 +61,9 @@ python -m minesweeper
 # Jogar como humano (digite '?' no jogo para ver os comandos)
 python -m minesweeper --mode human --difficulty easy
 
+# Comparar sua partida com a de um agente no mesmo tabuleiro
+python -m minesweeper --mode versus --agent prob --difficulty easy --seed 42
+
 # Caçar minas contra um agente no mesmo tabuleiro
 python -m minesweeper --mode hunt --agent logic --difficulty easy
 python -m minesweeper --mode hunt --agent prob --difficulty easy
@@ -91,12 +94,17 @@ da linha (o tabuleiro mostra os dois). Digite `C4` para abrir a célula C4 e `!C
 colocar ou tirar a bandeira. `p` liga e desliga as probabilidades (dica), `?` mostra a
 ajuda e `q` sai.
 
-No modo `hunt`, pessoa e agente jogam no mesmo tabuleiro. Encontrar uma mina vale
-1 ponto e dá outra jogada; abrir uma célula segura passa a vez. A partida termina
+No modo `versus`, você joga uma partida normal e depois o agente joga uma cópia
+com a mesma seed e a mesma primeira célula aberta. A comparação considera, nesta
+ordem, vitória, menor número de chutes e menor número de jogadas; se os critérios
+forem iguais, há empate.
+
+No modo `hunt`, pessoa e agente disputam no mesmo tabuleiro. Encontrar uma mina
+vale 1 ponto e mantém a vez; abrir uma célula segura passa a vez. A partida termina
 quando alguém alcança mais da metade das minas (6 pontos no nível easy) ou quando
-todas são encontradas. O agente lógico abre minas provadas por dedução e evita
-células provadamente seguras quando não encontra uma mina; o probabilístico abre
-a célula com maior P(mina).
+todas são encontradas; se ninguém alcançar a maioria, há empate. O agente lógico
+abre minas provadas por dedução e evita células provadamente seguras quando não
+encontra uma mina; o probabilístico abre a célula com maior P(mina).
 
 Sem argumentos (`python -m minesweeper`), o jogo pergunta o modo, o agente, a dificuldade,
 se mostra as probabilidades e, no modo agente, se as jogadas avançam sozinhas ou com Enter.
@@ -230,8 +238,8 @@ em todas as partidas e dividido pelo total de jogadas.
 * **Precisão:** com 500 partidas, a taxa de vitória tem margem de cerca de 4 pontos
   percentuais para cima e para baixo no pior caso. O tempo por jogada depende da máquina e
   deve ser lido só como ordem de grandeza.
-* Os testes focados do modo caça às minas podem ser executados com
-  `python -m unittest discover -s tests -v`.
+* A suíte cobre cenários selecionados do modo caça às minas e da inferência probabilística.
+  Execute-a com `python -m unittest discover -s tests -v`.
 
 ### Melhorias possíveis
 * Registrar no CSV se o cálculo foi exato e quantos nós foram explorados.
