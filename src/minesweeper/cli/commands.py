@@ -19,6 +19,9 @@ class CommandKind(str, Enum):
     FLAG = "flag"
     HELP = "help"
     PROBABILITIES = "probabilities"
+    LOG_UP = "log_up"
+    LOG_DOWN = "log_down"
+    LOG_VIEW = "log_view"
     QUIT = "quit"
 
 
@@ -41,6 +44,12 @@ _WORDS = {
     "help": CommandKind.HELP,
     "p": CommandKind.PROBABILITIES,
     "dica": CommandKind.PROBABILITIES,
+    "<": CommandKind.LOG_UP,
+    "subir": CommandKind.LOG_UP,
+    ">": CommandKind.LOG_DOWN,
+    "descer": CommandKind.LOG_DOWN,
+    "l": CommandKind.LOG_VIEW,
+    "log": CommandKind.LOG_VIEW,
     "q": CommandKind.QUIT,
     "sair": CommandKind.QUIT,
     "quit": CommandKind.QUIT,
@@ -51,6 +60,8 @@ Digite a célula pelo nome: a letra da coluna e o número da linha.
   C4     abrir a célula C4
   !C4    colocar ou tirar bandeira em C4
   p      mostrar ou esconder as probabilidades (dica)
+  < >    rolar o log para cima ou para baixo
+  l      abrir o log inteiro para ler e copiar (setas rolam, q volta)
   ?      mostrar esta ajuda
   q      sair da partida
 Maiúsculas e minúsculas tanto faz (c4 = C4)."""

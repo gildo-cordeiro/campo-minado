@@ -26,6 +26,8 @@ from __future__ import annotations
 import argparse
 import random
 import re
+import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -81,18 +83,27 @@ LOG_MIN_LINES = 5  # the log is never shorter than this, even in a small termina
 DEFAULT_DELAY = 0.4
 ERASE_BELOW_CURSOR = "\x1b[0J"  # ANSI: erase from the cursor to the end of the screen
 
-MOVE_PROMPT = f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), !C4 bandeira, p dica, ? ajuda, q sair: "
+MOVE_PROMPT = (
+    f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), !C4 bandeira, "
+    "p dica, < > rolar log, l log inteiro, ? ajuda, q sair: "
+)
 HUNT_MOVE_PROMPT = (
     f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), "
-    "p dica, ? ajuda, q sair: "
+    "p dica, < > rolar log, l log inteiro, ? ajuda, q sair: "
 )
 HUNT_HELP_TEXT = """\
 Digite a célula pelo nome para abri-la: C4
   p      mostrar ou esconder as probabilidades (dica)
+  < >    rolar o log para cima ou para baixo
+  l      abrir o log inteiro para ler e copiar (setas rolam, q volta)
   ?      mostrar esta ajuda
   q      sair da partida
 Uma mina encontrada vale 1 ponto e dá outra jogada; uma célula segura passa a vez."""
-STEP_PROMPT = "[dim]Enter: próxima jogada  ·  q: sair[/dim] "
+STEP_PROMPT = "[dim]Enter: próxima jogada  ·  < >: rolar log  ·  l: log inteiro  ·  q: sair[/dim] "
+PLAY_AGAIN_PROMPT = (
+    "Jogar novamente? [prompt.choices][s/n][/prompt.choices] "
+    "[prompt.default](s)[/prompt.default] [dim]· < >: rolar log · l: log inteiro[/dim]: "
+)
 _ANSI_CODE = re.compile(r"(\x1b\[[0-9;]*m)")
 
 LEGEND = (
@@ -287,6 +298,7 @@ class MinesweeperCLI:
         self.versus_agent_wins = 0
         self.versus_draws = 0
         self.live: Live | None = None  # set while an agent game is on screen
+        self.shown_message = ""  # message of the screen on display, to draw it again
         self.configure(settings)
 
     def configure(self, settings: Settings) -> None:
@@ -306,6 +318,10 @@ class MinesweeperCLI:
         )
         self._probabilities: tuple[int, dict[Cell, float]] | None = None
         self.log: list[str] = []
+        # How many screen lines the log panel is scrolled up from the end.
+        # 0 follows the end, so every new move shows up.
+        self.log_offset = 0
+        self.log_page = LOG_MIN_LINES  # height of the log panel last drawn
         self.highlight: Cell | None = None
         self.message = ""
         self.human_guesses = 0
@@ -359,12 +375,13 @@ class MinesweeperCLI:
         return self._probabilities[1]
 
     def render_log(self, width: int, visible_lines: int) -> Panel:
-        """The end of the log, `visible_lines` tall, with a scroll bar when it does not fit.
+        """Part of the log, `visible_lines` tall, with a scroll bar when it does not fit.
 
         width is the width of the whole panel. Long entries wrap, so the log
-        is first split into screen lines and only the last ones are shown.
-        The bar on the right is only a position indicator: the thumb (┃)
-        shows which part of the whole log is on screen.
+        is first split into screen lines. Without scrolling the last lines
+        are shown; log_offset moves the window up (commands < and >). The
+        thumb (┃) of the bar on the right shows which part of the whole log
+        is on screen.
         """
         title = (
             "Log de Jogadas"
@@ -378,8 +395,11 @@ class MinesweeperCLI:
             lines.extend(Text.from_markup(entry).wrap(self.console, text_width))
 
         total = len(lines)
-        start = max(total - visible_lines, 0)
-        shown = lines[start:]
+        self.log_page = visible_lines
+        # The offset can not go past the first line of the log.
+        self.log_offset = min(self.log_offset, max(total - visible_lines, 0))
+        start = max(total - visible_lines - self.log_offset, 0)
+        shown = lines[start : start + visible_lines]
         shown += [Text("")] * (visible_lines - len(shown))  # keep the panel height fixed
 
         subtitle = None
@@ -394,7 +414,9 @@ class MinesweeperCLI:
                 ),
                 style="dim",
             )
-            subtitle = f"linhas {start + 1}–{total} de {total}"
+            subtitle = f"linhas {start + 1}–{start + len(shown)} de {total}"
+            if self.log_offset:
+                subtitle += " · > desce"
 
         body = Table.grid(expand=True, padding=(0, 1, 0, 0))
         body.add_column(ratio=1, no_wrap=True, overflow="crop")
@@ -490,7 +512,48 @@ class MinesweeperCLI:
             self.console.file.flush()
         else:
             self.console.print(self.screen())
+        self.shown_message = self.message
         self.message = ""
+
+    def redraw(self) -> None:
+        """Draw the same screen again (after scrolling the log, for example),
+        keeping the message that was on it.
+        """
+        self.message = self.shown_message
+        self.render()
+
+    # --- Log scrolling ---
+
+    def handle_log_command(self, kind: CommandKind) -> bool:
+        """Scroll the log or open it whole. False if kind is not a log command."""
+        step = max(self.log_page // 2, 1)  # half a panel, so some lines stay as context
+        if kind is CommandKind.LOG_UP:
+            self.log_offset += step  # render_log stops it at the first line
+        elif kind is CommandKind.LOG_DOWN:
+            self.log_offset = max(self.log_offset - step, 0)
+        elif kind is CommandKind.LOG_VIEW:
+            self.show_full_log()
+        else:
+            return False
+        self.redraw()
+        return True
+
+    def show_full_log(self) -> None:
+        """Open the whole log in a pager (less), which scrolls with the arrows
+        and Page Up/Down; q goes back to the game. The mouse stays with the
+        terminal, so the text can be selected and copied.
+        """
+        with self.console.capture() as capture:
+            for entry in self.log or ["[dim]O log está vazio.[/dim]"]:
+                self.console.print(entry)
+        text = capture.get()
+        if shutil.which("less") and sys.stdout.isatty():
+            # -R keeps the colors and +G starts at the end. No --mouse: it would
+            # take the mouse from the terminal and block selecting text.
+            subprocess.run(["less", "-R", "+G"], input=text, text=True)
+        else:
+            with self.console.pager(styles=True):
+                self.console.print(text)
 
     # --- Human turns ---
 
@@ -516,7 +579,9 @@ class MinesweeperCLI:
                 continue
             if command.kind is CommandKind.PROBABILITIES:
                 self.show_probabilities = not self.show_probabilities
-                self.render()
+                self.redraw()
+                continue
+            if self.handle_log_command(command.kind):
                 continue
             return command
 
@@ -528,6 +593,7 @@ class MinesweeperCLI:
                 break
             self.console.print(f"[red]{result}[/red]")
 
+        self.log_offset = 0  # back to the end, where the new move goes
         self.highlight = result.cell
         if command.kind is CommandKind.REVEAL and result.changed:
             if self.first_reveal is None:
@@ -551,6 +617,7 @@ class MinesweeperCLI:
 
     def on_agent_step(self, _observation: Observation, action: Action, result: MoveResult) -> None:
         assert self.agent is not None
+        self.log_offset = 0
         self.log.append(move_header(self.game.moves, action, result, by_agent=True))
         self.log.extend(self.agent.explain())
         self.highlight = action.cell
@@ -567,6 +634,7 @@ class MinesweeperCLI:
                 f"agent '{self.agent.name}' returned a non-reveal hunt action"
             )
         result = self.game.reveal(action.row, action.col)
+        self.log_offset = 0
         self.log.append(move_header(self.game.moves, action, result, by_agent=True))
         self.log.extend(self.agent.explain())
         self.highlight = action.cell
@@ -586,9 +654,33 @@ class MinesweeperCLI:
         if not self.settings.step_by_step:
             time.sleep(self.delay)
             return
-        answer = self.console.input(STEP_PROMPT)
-        if answer.strip().lower() in ("q", "sair"):
-            raise KeyboardInterrupt
+        while True:
+            answer = self.console.input(STEP_PROMPT).strip().lower()
+            if answer in ("q", "sair"):
+                raise KeyboardInterrupt
+            if not answer:
+                return
+            try:
+                kind = parse_command(answer).kind
+            except CommandError:
+                kind = None
+            if kind is None or not self.handle_log_command(kind):
+                self.console.print("[red]Use Enter, <, >, l ou q.[/red]")
+
+    def ask_play_again(self) -> bool:
+        """Ask for a new game; meanwhile the log of the last one can still be read."""
+        while True:
+            answer = self.console.input(PLAY_AGAIN_PROMPT).strip().lower()
+            if answer in ("", "s"):
+                return True
+            if answer == "n":
+                return False
+            try:
+                kind = parse_command(answer).kind
+            except CommandError:
+                kind = None
+            if kind is None or not self.handle_log_command(kind):
+                self.console.print("[prompt.invalid]Digite s ou n (ou <, >, l para o log)")
 
     def agent_game(self) -> GameResult | None:
         assert self.agent is not None
@@ -728,7 +820,7 @@ class MinesweeperCLI:
             while True:
                 self.play_game()
                 discard_pending_input()
-                if not Confirm.ask("Jogar novamente?", default=True, console=self.console):
+                if not self.ask_play_again():
                     break
                 if Confirm.ask("Alterar configurações?", default=False, console=self.console):
                     self.configure(ask_settings(self.console, self.agents, delay=self.delay))
