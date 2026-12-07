@@ -61,6 +61,10 @@ python -m minesweeper
 # Jogar como humano (digite '?' no jogo para ver os comandos)
 python -m minesweeper --mode human --difficulty easy
 
+# Caçar minas contra um agente no mesmo tabuleiro
+python -m minesweeper --mode hunt --agent logic --difficulty easy
+python -m minesweeper --mode hunt --agent prob --difficulty easy
+
 # Assistir um agente jogar (o nome vem do atributo `name` do agente)
 python -m minesweeper --mode agent --agent logic --difficulty easy --seed 42
 python -m minesweeper --mode agent --agent prob --difficulty hard
@@ -86,6 +90,13 @@ minesweeper --mode human --difficulty easy
 da linha (o tabuleiro mostra os dois). Digite `C4` para abrir a célula C4 e `!C4` para
 colocar ou tirar a bandeira. `p` liga e desliga as probabilidades (dica), `?` mostra a
 ajuda e `q` sai.
+
+No modo `hunt`, pessoa e agente jogam no mesmo tabuleiro. Encontrar uma mina vale
+1 ponto e dá outra jogada; abrir uma célula segura passa a vez. A partida termina
+quando alguém alcança mais da metade das minas (6 pontos no nível easy) ou quando
+todas são encontradas. O agente lógico abre minas provadas por dedução e evita
+células provadamente seguras quando não encontra uma mina; o probabilístico abre
+a célula com maior P(mina).
 
 Sem argumentos (`python -m minesweeper`), o jogo pergunta o modo, o agente, a dificuldade,
 se mostra as probabilidades e, no modo agente, se as jogadas avançam sozinhas ou com Enter.
@@ -219,8 +230,8 @@ em todas as partidas e dividido pelo total de jogadas.
 * **Precisão:** com 500 partidas, a taxa de vitória tem margem de cerca de 4 pontos
   percentuais para cima e para baixo no pior caso. O tempo por jogada depende da máquina e
   deve ser lido só como ordem de grandeza.
-* O projeto não tem testes automatizados; a verificação dos agentes foi feita rodando
-  partidas.
+* Os testes focados do modo caça às minas podem ser executados com
+  `python -m unittest discover -s tests -v`.
 
 ### Melhorias possíveis
 * Registrar no CSV se o cálculo foi exato e quantos nós foram explorados.
@@ -228,8 +239,6 @@ em todas as partidas e dividido pelo total de jogadas.
   exatamente o mesmo tabuleiro.
 * Trocar o chute ao acaso do agente lógico por uma escolha melhor, para isolar quanto do ganho
   do probabilístico vem só da escolha do chute.
-* Os modos opcionais de disputa contra o agente (versus e caça às minas), descritos nas issues
-  #14 e #15.
 
 ## Referências
 

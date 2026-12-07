@@ -9,10 +9,12 @@ updated in place every turn:
     ├───────────────────── legend + score ─────────────┤
     message
 
-Two modes:
+Modes:
 
 * human: the player types the cell name (C4 opens, !C4 flags);
 * agent: an agent from the registry plays and each move is drawn.
+* versus: the player and agent replay the same board;
+* hunt: the player and agent find mines on one shared board.
 
 Settings not given on the command line are asked interactively. The other
 files of the package: render.py draws the board, commands.py and coords.py
@@ -39,7 +41,14 @@ from rich.prompt import InvalidResponse, Prompt
 from rich.table import Table
 from rich.text import Text
 
-from minesweeper.agents import Action, Agent, AgentStuckError, GameResult, play_game
+from minesweeper.agents import (
+    Action,
+    ActionType,
+    Agent,
+    AgentStuckError,
+    GameResult,
+    play_game,
+)
 from minesweeper.environment import (
     DIFFICULTIES,
     Cell,
@@ -73,6 +82,16 @@ DEFAULT_DELAY = 0.4
 ERASE_BELOW_CURSOR = "\x1b[0J"  # ANSI: erase from the cursor to the end of the screen
 
 MOVE_PROMPT = f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), !C4 bandeira, p dica, ? ajuda, q sair: "
+HUNT_MOVE_PROMPT = (
+    f"[{TITLE_STYLE}]Sua jogada[/{TITLE_STYLE}] — célula para abrir (ex.: C4), "
+    "p dica, ? ajuda, q sair: "
+)
+HUNT_HELP_TEXT = """\
+Digite a célula pelo nome para abri-la: C4
+  p      mostrar ou esconder as probabilidades (dica)
+  ?      mostrar esta ajuda
+  q      sair da partida
+Uma mina encontrada vale 1 ponto e dá outra jogada; uma célula segura passa a vez."""
 STEP_PROMPT = "[dim]Enter: próxima jogada  ·  q: sair[/dim] "
 _ANSI_CODE = re.compile(r"(\x1b\[[0-9;]*m)")
 
@@ -109,7 +128,7 @@ def discard_pending_input() -> None:
     termios.tcflush(sys.stdin, termios.TCIFLUSH)
 
 
-def read_move(console: Console) -> str:
+def read_move(console: Console, prompt_text: str = MOVE_PROMPT) -> str:
     """Ask for a move with history: the up and down arrows bring back earlier moves.
 
     The prompt goes to input() itself (not printed before it, as rich does),
@@ -118,7 +137,7 @@ def read_move(console: Console) -> str:
     not count them as visible characters.
     """
     with console.capture() as capture:
-        console.print(MOVE_PROMPT, end="")
+        console.print(prompt_text, end="")
     prompt = capture.get()
     if readline is not None and sys.stdin.isatty():
         prompt = _ANSI_CODE.sub("\x01\\1\x02", prompt)
@@ -152,7 +171,7 @@ class ChoicePrompt(Prompt):
 
 @dataclass
 class Settings:
-    """CLI settings; agent_name is set for agent and versus modes."""
+    """CLI settings; agent_name is set for modes that use an agent."""
 
     mode: str
     difficulty: str
@@ -203,13 +222,18 @@ def ask_settings(
             mode = ask_choice(
                 console,
                 "Modo",
-                {"human": "você joga", "agent": "um agente joga", "versus": "você contra um agente"},
+                {
+                    "human": "você joga",
+                    "agent": "um agente joga",
+                    "versus": "você contra um agente (mesmo tabuleiro)",
+                    "hunt": "você e um agente caçam minas no mesmo tabuleiro",
+                },
             )
         else:
             console.print("[dim]Nenhum agente implementado ainda: modo human.[/dim]")
             mode = "human"
 
-    if mode in ("agent", "versus") and agent_name is None:
+    if mode in ("agent", "versus", "hunt") and agent_name is None:
         agent_name = ask_choice(console, "Agente", {name: "" for name in agents})
 
     if difficulty is None:
@@ -217,7 +241,7 @@ def ask_settings(
 
     if show_probabilities is None:
         description = "P(mina) de cada célula fechada sobre o tabuleiro"
-        if mode in ("human", "versus"):
+        if mode in ("human", "versus", "hunt"):
             description += " (dá para ligar e desligar no jogo com p)"
         answer = ask_choice(console, "Probabilidades", {"não": "tabuleiro normal", "sim": description})
         show_probabilities = answer == "sim"
@@ -233,7 +257,7 @@ def ask_settings(
     return Settings(
         mode,
         difficulty,
-        agent_name if mode in ("agent", "versus") else None,
+        agent_name if mode in ("agent", "versus", "hunt") else None,
         show_probabilities,
         bool(step_by_step) and mode == "agent",
     )
@@ -270,14 +294,16 @@ class MinesweeperCLI:
         self.show_probabilities = settings.show_probabilities
         self.config = get_config(settings.difficulty)
         self.agent: Agent | None = None
-        if settings.mode in ("agent", "versus"):
+        if settings.mode in ("agent", "versus", "hunt"):
             assert settings.agent_name is not None
             self.agent = self.agents[settings.agent_name]()
 
     def reset(self) -> None:
         seed = self.next_seed if self.next_seed is not None else random.randrange(2**31)
         self.next_seed = None  # only the first game uses the --seed given
-        self.game = Game(self.config, seed=seed)
+        self.game = Game(
+            self.config, seed=seed, hunt_mode=self.settings.mode == "hunt"
+        )
         self._probabilities: tuple[int, dict[Cell, float]] | None = None
         self.log: list[str] = []
         self.highlight: Cell | None = None
@@ -287,6 +313,14 @@ class MinesweeperCLI:
 
     @property
     def player_label(self) -> str:
+        if self.settings.mode == "hunt":
+            assert self.agent is not None
+            player = (
+                "sua vez"
+                if self.game.current_player == "human"
+                else f"vez de {self.agent.name}"
+            )
+            return f"Caça às minas: {player}"
         if self.settings.mode == "versus":
             return f"Versus: sua vez contra {self.agent.name}"
         return "Humano" if self.agent is None else f"Agente {self.agent.name}"
@@ -334,7 +368,7 @@ class MinesweeperCLI:
         """
         title = (
             "Log de Jogadas"
-            if self.agent is None or self.settings.mode == "versus"
+            if self.agent is None or self.settings.mode in ("versus", "hunt")
             else "Log de Raciocínio do Agente"
         )
         text_width = max(width - 4 - 2, 10)  # borders and padding, then the bar and a gap
@@ -369,6 +403,20 @@ class MinesweeperCLI:
         return Panel(body, title=title, subtitle=subtitle)
 
     def render_legend(self) -> Panel:
+        if self.settings.mode == "hunt":
+            assert self.agent is not None
+            scores = self.game.scores
+            lines = [
+                LEGEND,
+                f"Placar: você {scores['human']} × {self.agent.name} {scores['agent']}",
+                f"Minas encontradas: {self.game.found_mines}/{self.config.mines}",
+                "Mina: +1 ponto e continua; célula segura: passa a vez.",
+            ]
+            if self.show_probabilities:
+                lines.insert(1, PROBABILITY_LEGEND)
+            return Panel(
+                Text.from_markup("\n".join(lines), justify="center"), title="Placar"
+            )
         if self.settings.mode == "versus":
             score = (
                 f"Placar da sessão: você {self.versus_human_wins} × "
@@ -453,7 +501,8 @@ class MinesweeperCLI:
         redrawing the screen. 'q' raises KeyboardInterrupt to end the session.
         """
         while True:
-            line = read_move(self.console)
+            prompt = HUNT_MOVE_PROMPT if self.settings.mode == "hunt" else MOVE_PROMPT
+            line = read_move(self.console, prompt)
             try:
                 command = parse_command(line)
             except CommandError as error:
@@ -462,7 +511,8 @@ class MinesweeperCLI:
             if command.kind is CommandKind.QUIT:
                 raise KeyboardInterrupt
             if command.kind is CommandKind.HELP:
-                self.console.print(Panel(HELP_TEXT, title="Ajuda", expand=False))
+                help_text = HUNT_HELP_TEXT if self.settings.mode == "hunt" else HELP_TEXT
+                self.console.print(Panel(help_text, title="Ajuda", expand=False))
                 continue
             if command.kind is CommandKind.PROBABILITIES:
                 self.show_probabilities = not self.show_probabilities
@@ -489,6 +539,13 @@ class MinesweeperCLI:
         self.log.append(move_header(self.game.moves, command_to_action(command), result))
         if len(result.revealed) > 1:
             self.log.append(f"  abriu {len(result.revealed)} células")
+        if self.settings.mode == "hunt":
+            if result.hit_mine:
+                self.log.append(
+                    "[bold green]Você encontra uma mina: +1 ponto e joga de novo.[/bold green]"
+                )
+            else:
+                self.log.append(f"[dim]Célula segura: agora joga {self.agent.name}.[/dim]")
 
     # --- Agent turns ---
 
@@ -499,6 +556,29 @@ class MinesweeperCLI:
         self.highlight = action.cell
         if not self.game.is_over:
             self.render()
+            self.wait_next_move()
+
+    def hunt_agent_turn(self) -> None:
+        assert self.agent is not None
+        observation = self.game.observe()
+        action = self.agent.choose_hunt_action(observation)
+        if action.type is not ActionType.REVEAL:
+            raise RuntimeError(
+                f"agent '{self.agent.name}' returned a non-reveal hunt action"
+            )
+        result = self.game.reveal(action.row, action.col)
+        self.log.append(move_header(self.game.moves, action, result, by_agent=True))
+        self.log.extend(self.agent.explain())
+        self.highlight = action.cell
+        if result.hit_mine:
+            self.log.append(
+                f"[bold green]{self.agent.name} encontra uma mina: "
+                "+1 ponto e joga de novo.[/bold green]"
+            )
+        else:
+            self.log.append("[dim]Célula segura: agora é sua vez.[/dim]")
+        self.render()
+        if not self.game.is_over:
             self.wait_next_move()
 
     def wait_next_move(self) -> None:
@@ -524,6 +604,19 @@ class MinesweeperCLI:
         self.reset()
         # Cleared once per game, so the screen starts at the top of the terminal.
         self.console.clear()
+
+        if self.settings.mode == "hunt":
+            assert self.agent is not None
+            self.agent.reset(self.game.seed)
+            while not self.game.is_over:
+                if self.game.current_player == "human":
+                    self.render()
+                    self.human_turn()
+                else:
+                    self.hunt_agent_turn()
+            self.finish_hunt()
+            self.render()
+            return
 
         if self.agent is None or self.settings.mode == "versus":
             while not self.game.is_over:
@@ -553,6 +646,21 @@ class MinesweeperCLI:
                 self.render()
             finally:
                 self.live = None
+
+    def finish_hunt(self) -> None:
+        assert self.agent is not None
+        scores = self.game.scores
+        final_score = f"Você {scores['human']} × {self.agent.name} {scores['agent']}"
+        if self.game.winner == "human":
+            self.message = f"[bold green]FIM DE JOGO: você venceu! {final_score}[/bold green]"
+        elif self.game.winner == "agent":
+            self.message = (
+                f"[bold red]FIM DE JOGO: {self.agent.name} venceu! "
+                f"{final_score}[/bold red]"
+            )
+        else:
+            self.message = f"[bold yellow]FIM DE JOGO: empate. {final_score}[/bold yellow]"
+        self.log.append(self.message)
 
     def play_versus_agent(self) -> None:
         """Replay the same seeded board for the selected agent."""
@@ -647,6 +755,8 @@ def apply_command(game: Game, command: Command) -> MoveResult | str:
     """Apply a reveal or flag command. Return its result, or an error message."""
     row, col = command.row, command.col
     name = cell_label((row, col))
+    if game.hunt_mode and command.kind is CommandKind.FLAG:
+        return "Neste modo, apenas abrir células é permitido."
     if not game.in_bounds(row, col):
         return (
             f"A célula {name} está fora do tabuleiro "
@@ -657,6 +767,8 @@ def apply_command(game: Game, command: Command) -> MoveResult | str:
             result = game.reveal(row, col)
             if not result.changed:
                 if game.observe().is_flagged(row, col):
+                    if game.hunt_mode:
+                        return f"A mina {name} já foi encontrada."
                     return f"A célula {name} tem bandeira. Tire com !{name} antes de abrir."
                 return f"A célula {name} já está aberta."
         else:
@@ -721,8 +833,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("human", "agent", "versus"),
-        help="human: você joga; agent: um agente joga; versus: você contra um agente",
+        choices=("human", "agent", "versus", "hunt"),
+        help=(
+            "human: você joga; agent: um agente joga; versus: partidas espelhadas; "
+            "hunt: você e o agente caçam minas no mesmo tabuleiro"
+        ),
     )
     parser.add_argument(
         "--difficulty",
@@ -732,7 +847,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--agent",
         metavar="NOME",
-        help="nome do agente (modos agent e versus)",
+        help="nome do agente (modos agent, versus e hunt)",
     )
     parser.add_argument(
         "--seed",
@@ -774,7 +889,7 @@ def main(argv: Sequence[str] | None = None, console: Console | None = None) -> i
             parser.error(f"agente '{args.agent}' não existe (disponíveis: {', '.join(agents)})")
         if args.mode is None:
             args.mode = "agent"
-    if args.mode in ("agent", "versus") and not agents:
+    if args.mode in ("agent", "versus", "hunt") and not agents:
         parser.error("nenhum agente foi implementado ainda em minesweeper.agents")
 
     needs_questions = (
@@ -782,7 +897,7 @@ def main(argv: Sequence[str] | None = None, console: Console | None = None) -> i
         or args.difficulty is None
         or args.show_prob is None
         or (args.mode == "agent" and (args.agent is None or args.step is None))
-        or (args.mode == "versus" and args.agent is None)
+        or (args.mode in ("versus", "hunt") and args.agent is None)
     )
     if needs_questions:
         console.clear()

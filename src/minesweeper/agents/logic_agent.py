@@ -90,6 +90,32 @@ class LogicAgent(Agent):
         ]
         return Action.reveal(*cell, is_guess=True)
 
+    def choose_hunt_action(self, observation: Observation) -> Action:
+        if observation.is_first_move:
+            center = (observation.rows // 2, observation.cols // 2)
+            self._reason = ["  primeira jogada: abre o centro (sempre segura)"]
+            return Action.reveal(*center)
+
+        result = deduce(observation)
+        if not result.mines and self.use_dpll:
+            result = deduce_with_dpll(observation)
+
+        if result.mines:
+            cell = min(result.mines)
+            self._reason = self._explain_deduction(cell, result.reason_for(cell), "mina")
+            return Action.reveal(*cell)
+
+        candidates = set(observation.hidden_cells()) - result.safe
+        if not candidates:
+            candidates = set(observation.hidden_cells())
+        cell = self.random_generator.choice(sorted(candidates))
+        self._reason = [
+            "  [yellow]nenhuma mina comprovada[/yellow]: evita abrir células "
+            "comprovadamente seguras; escolhe "
+            f"{_cell_name(cell)} sem certeza"
+        ]
+        return Action.reveal(*cell, is_guess=True)
+
     def explain(self) -> list[str]:
         return self._reason
 

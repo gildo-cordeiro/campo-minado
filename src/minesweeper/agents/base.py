@@ -71,6 +71,13 @@ class Agent(ABC):
     def choose_action(self, observation: Observation) -> Action:
         """Return the next action, based only on the observation."""
 
+    def choose_hunt_action(self, observation: Observation) -> Action:
+        """Return a hunt move; custom agents may reuse their normal strategy."""
+        action = self.choose_action(observation)
+        if action.type is ActionType.REVEAL:
+            return action
+        return Action.reveal(action.row, action.col, is_guess=action.is_guess)
+
     def explain(self) -> list[str]:
         """Lines explaining the last decision, shown in the CLI's reasoning log.
 

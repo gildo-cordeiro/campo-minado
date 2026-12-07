@@ -1,8 +1,10 @@
 # Como criar um agente
 
-Todo agente herda de `Agent` (em `src/minesweeper/agents/base.py`) e implementa um
-único método, `choose_action(observation)`, que recebe o que o agente vê (veja
-[`ENVIRONMENT.md`](ENVIRONMENT.md)) e devolve uma `Action`.
+Todo agente herda de `Agent` (em `src/minesweeper/agents/base.py`) e implementa
+`choose_action(observation)`, que recebe o que o agente vê (veja
+[`ENVIRONMENT.md`](ENVIRONMENT.md)) e devolve uma `Action`. Para personalizar sua
+estratégia na disputa compartilhada, também pode sobrescrever
+`choose_hunt_action(observation)`.
 
 ```python
 import random
@@ -36,6 +38,13 @@ chute, porque é sempre segura.
 
 `reset(seed)` é chamado antes de cada partida. Use para limpar a memória do agente e
 para criar o gerador aleatório com a seed, assim a mesma partida pode ser repetida.
+
+## Modo caça às minas
+
+Na disputa compartilhada, a CLI chama `choose_hunt_action(observation)` em vez de
+`choose_action`. Por padrão, o método reaproveita a estratégia normal e transforma
+uma ação de bandeira em abertura. Um agente pode sobrescrevê-lo para buscar minas
+diretamente; a ação precisa abrir uma célula.
 
 ## Jogar uma partida
 

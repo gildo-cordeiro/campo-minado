@@ -67,6 +67,28 @@ class ProbabilisticAgent(Agent):
         self._pending_mines: list[Cell] = []
         self._pending_safe: list[Cell] = []
 
+    def choose_hunt_action(self, observation: Observation) -> Action:
+        if observation.is_first_move:
+            center = (observation.rows // 2, observation.cols // 2)
+            self._reason = ["  primeira jogada: abre o centro (sempre segura)"]
+            return Action.reveal(*center)
+
+        result = compute_probabilities(observation)
+        self.last_result = result
+        self.last_probabilities = result.probabilities.copy()
+        cell, tied = self._most_likely_mine(self.last_probabilities)
+        probability = self.last_probabilities[cell]
+        certain = result.exact and probability == 1.0
+        certainty_label = "certeza" if certain else "chute"
+        self._reason = [
+            f"  caça à mina: {certainty_label} em {_cell_name(cell)}, "
+            f"maior P(mina) = {_percent(probability)}",
+            self._summary(result),
+        ]
+        if tied > 1:
+            self._reason.insert(1, f"    empate entre {tied} células")
+        return Action.reveal(*cell, is_guess=not certain)
+
     def choose_action(self, observation: Observation) -> Action:
         if observation.is_first_move:
             self.last_probabilities = {}
@@ -129,6 +151,16 @@ class ProbabilisticAgent(Agent):
 
         best = min(candidates, key=lambda cell: (closed_neighbors(cell), cell))
         return best, len(candidates)
+
+    @staticmethod
+    def _most_likely_mine(probabilities: dict[Cell, float]) -> tuple[Cell, int]:
+        highest = max(probabilities.values())
+        candidates = [
+            cell
+            for cell, probability in probabilities.items()
+            if highest - probability <= TIE_TOLERANCE
+        ]
+        return min(candidates), len(candidates)
 
     # ----- explanations ----------------------------------------------------
 

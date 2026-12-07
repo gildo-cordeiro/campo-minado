@@ -45,9 +45,12 @@ class Game:
     always the same, which makes experiments reproducible.
     """
 
-    def __init__(self, config: GameConfig, seed: int | None = None) -> None:
+    def __init__(
+        self, config: GameConfig, seed: int | None = None, hunt_mode: bool = False
+    ) -> None:
         self.config = config
         self.seed = seed
+        self.hunt_mode = hunt_mode
         self._rng = random.Random(seed)
         self._board: Board | None = None
         self._grid: list[list[int]] = [
@@ -57,6 +60,12 @@ class Game:
         self._status = GameStatus.IN_PROGRESS
         self._moves = 0
         self._exploded: Cell | None = None
+        self._current_player = "human"
+        self._scores = {"human": 0, "agent": 0}
+        self._found_mines = 0
+        self._winner: str | None = None
+        if hunt_mode and config.mines == 0:
+            self._status = GameStatus.WON
 
     # ----- public state ------------------------------------------------
 
@@ -93,6 +102,22 @@ class Game:
     def exploded_cell(self) -> Cell | None:
         """Cell of the mine that ended the game, if it was lost."""
         return self._exploded
+
+    @property
+    def current_player(self) -> str:
+        return self._current_player
+
+    @property
+    def scores(self) -> dict[str, int]:
+        return self._scores.copy()
+
+    @property
+    def found_mines(self) -> int:
+        return self._found_mines
+
+    @property
+    def winner(self) -> str | None:
+        return self._winner
 
     def observe(self) -> Observation:
         """What the agent is allowed to see. Never includes the mines."""
@@ -135,18 +160,39 @@ class Game:
         self._moves += 1
 
         if self._board.is_mine(row, col):
+            if self.hunt_mode:
+                player = self._current_player
+                self._grid[row][col] = FLAGGED
+                self._found_mines += 1
+                self._scores[player] += 1
+                if self._scores[player] > self.config.mines // 2:
+                    self._status = GameStatus.WON
+                    self._winner = player
+                elif self._found_mines == self.config.mines:
+                    self._status = GameStatus.WON
+                    human_score = self._scores["human"]
+                    agent_score = self._scores["agent"]
+                    if human_score != agent_score:
+                        self._winner = "human" if human_score > agent_score else "agent"
+                return MoveResult(
+                    "reveal", (row, col), hit_mine=True, status=self._status
+                )
             self._status = GameStatus.LOST
             self._exploded = (row, col)
             return MoveResult("reveal", (row, col), hit_mine=True, status=self._status)
 
         opened = self._flood_reveal(row, col)
-        if self._revealed_count == self.config.safe_cells:
+        if not self.hunt_mode and self._revealed_count == self.config.safe_cells:
             self._status = GameStatus.WON
+        if self.hunt_mode:
+            self._current_player = "agent" if self._current_player == "human" else "human"
         return MoveResult("reveal", (row, col), revealed=tuple(opened), status=self._status)
 
     def flag(self, row: int, col: int) -> MoveResult:
         """Put a flag on a closed cell."""
         self._check_move(row, col)
+        if self.hunt_mode:
+            raise InvalidMoveError("flags are not available in mine-hunt mode")
         if self._grid[row][col] != HIDDEN:
             return MoveResult("flag", (row, col), status=self._status, changed=False)
         self._grid[row][col] = FLAGGED
@@ -156,6 +202,8 @@ class Game:
     def unflag(self, row: int, col: int) -> MoveResult:
         """Remove a flag."""
         self._check_move(row, col)
+        if self.hunt_mode:
+            raise InvalidMoveError("flags are not available in mine-hunt mode")
         if self._grid[row][col] != FLAGGED:
             return MoveResult("unflag", (row, col), status=self._status, changed=False)
         self._grid[row][col] = HIDDEN
